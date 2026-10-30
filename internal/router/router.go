@@ -109,26 +109,19 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 func (r *Router) selectAdapter(modelName string) (adapter.ProviderAdapter, string, string) {
 	modelName = strings.TrimSpace(modelName)
 
-	// 1. Check for explicit "provider_instance/model_name" format
-	if idx := strings.Index(modelName, "/"); idx != -1 {
-		providerPrefix := strings.ToLower(modelName[:idx])
-		actualModel := modelName[idx+1:]
-		if targetAdapter, ok := r.adapters[providerPrefix]; ok {
-			return targetAdapter, actualModel, providerPrefix
-		}
+	// Direct targets must be formatted as "provider/model"
+	idx := strings.Index(modelName, "/")
+	if idx == -1 {
+		return nil, modelName, ""
 	}
 
-	// 2. Check if model is listed under a specific provider
-	lowerModel := strings.ToLower(modelName)
-	for pName, pConfig := range r.cfg.Providers {
-		for _, m := range pConfig.Models {
-			if strings.ToLower(m.Name) == lowerModel {
-				return r.adapters[pName], m.Name, pName
-			}
-		}
+	providerPrefix := strings.ToLower(modelName[:idx])
+	actualModel := modelName[idx+1:]
+	if targetAdapter, ok := r.adapters[providerPrefix]; ok {
+		return targetAdapter, actualModel, providerPrefix
 	}
 
-	return nil, modelName, ""
+	return nil, actualModel, providerPrefix
 }
 
 // ExecuteInternal implements selector.ClassificationExecutor for non-recursive LLM classifier queries.

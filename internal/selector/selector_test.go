@@ -133,9 +133,9 @@ func TestFormatTargetModel(t *testing.T) {
 		want     string
 	}{
 		{provider: "groq", model: "llama3", want: "groq/llama3"},
-		{provider: "groq", model: "groq/llama3", want: "groq/llama3"},
-		{provider: "", model: "openai/gpt-4o", want: "openai/gpt-4o"},
-		{provider: "", model: "gpt-4o", want: "gpt-4o"},
+		{provider: "openrouter", model: "openrouter/free", want: "openrouter/openrouter/free"},
+		{provider: "openai", model: "gpt-4o", want: "openai/gpt-4o"},
+		{provider: "anthropic", model: "claude-3-5-sonnet", want: "anthropic/claude-3-5-sonnet"},
 	}
 
 	for _, tt := range tests {

@@ -13,6 +13,7 @@
 #     export FRUGAL_LLM_DEEPSEEK_API_KEY="sk-..."
 #     export FRUGAL_LLM_GROQ_API_KEY="gsk_..."
 #     export FRUGAL_LLM_TOGETHER_API_KEY="..."
+#     export FRUGAL_LLM_OPENROUTER_API_KEY="sk-or-..."
 #     export FRUGAL_LLM_TYPESAFE_API_KEY="ts-..." # For ultra-fast System One / Jev dynamic routing
 #     export FRUGAL_LLM_AZURE_API_KEY="..."       # For Azure AI Foundry
 #     export FRUGAL_LLM_AZURE_BASE_URL="https://<resource>.openai.azure.com/openai/v1"
@@ -216,6 +217,16 @@ providers:
       - name: "anthropic.claude-haiku-5-5:0"
         cost_factor: "$"
         description: "AWS Bedrock Claude Haiku 5.5 high-speed model, best for rapid queries, text cleanup, lightweight summaries, and high-throughput tasks."
+
+  # 11. OpenRouter (OpenAI-compatible protocol)
+  - name: "openrouter"
+    type: "openai"
+    base_url: "https://openrouter.ai/api/v1"
+    api_key: "${FRUGAL_LLM_OPENROUTER_API_KEY}"
+    models:
+      - name: "openrouter/free"
+        cost_factor: "$0"
+        description: "OpenRouter free tier router, best for zero-cost routine queries, lightweight completions, and testing."
 
 # Dynamic Provider & Model Selection Layer
 dynamic_routing:

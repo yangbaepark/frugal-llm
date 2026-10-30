@@ -89,8 +89,6 @@ func NewDynamicSelector(cfg config.DynamicRoutingConfig, providerConfigs map[str
 			for _, m := range pConfig.Models {
 				canonical := FormatTargetModel(pName, m.Name)
 				targetsMap[strings.ToLower(canonical)] = canonical
-				// Also index by bare model name for resilient matching
-				targetsMap[strings.ToLower(m.Name)] = canonical
 			}
 		}
 	}
@@ -254,15 +252,7 @@ func (s *DynamicSelector) classifyWithLLM(ctx context.Context, cfg config.LLMCla
 
 // FormatTargetModel formats the provider instance and model into a canonical "provider/model" string.
 func FormatTargetModel(provider, modelName string) string {
-	provider = strings.TrimSpace(provider)
-	modelName = strings.TrimSpace(modelName)
-	if provider != "" {
-		if idx := strings.Index(modelName, "/"); idx != -1 {
-			modelName = modelName[idx+1:]
-		}
-		return fmt.Sprintf("%s/%s", provider, modelName)
-	}
-	return modelName
+	return strings.TrimSpace(provider) + "/" + strings.TrimSpace(modelName)
 }
 
 // ExtractPrompt collects user prompts while enforcing maxChars. Truncation occurs ONLY if total combined content size exceeds maxChars.

@@ -144,3 +144,55 @@ func TestRouterDynamicSelectionWithLLMClassifier(t *testing.T) {
 		t.Errorf("Unexpected response content: %s", respCoding.Choices[0].Message.Content)
 	}
 }
+
+func TestSelectAdapterFailFast(t *testing.T) {
+	cfg := &config.Config{
+		Port: "8080",
+		Providers: map[string]config.ProviderConfig{
+			"openai": {
+				Name:    "openai",
+				Type:    "openai",
+				BaseURL: "https://api.openai.com/v1",
+				APIKey:  "sk-test",
+				Models: []config.ModelInfo{
+					{Name: "gpt-4o"},
+				},
+			},
+			"openrouter": {
+				Name:    "openrouter",
+				Type:    "openai",
+				BaseURL: "https://openrouter.ai/api/v1",
+				APIKey:  "sk-or-test",
+				Models: []config.ModelInfo{
+					{Name: "openrouter/free"},
+				},
+			},
+		},
+	}
+
+	r := NewRouter(cfg)
+
+	// 1. Double-prefixed OpenRouter model resolves correctly
+	adp, modelName, prov := r.selectAdapter("openrouter/openrouter/free")
+	if adp == nil || modelName != "openrouter/free" || prov != "openrouter" {
+		t.Errorf("Expected openrouter/free via openrouter, got adp=%v, model=%q, prov=%q", adp, modelName, prov)
+	}
+
+	// 2. Standard provider/model resolves correctly
+	adp, modelName, prov = r.selectAdapter("openai/gpt-4o")
+	if adp == nil || modelName != "gpt-4o" || prov != "openai" {
+		t.Errorf("Expected gpt-4o via openai, got adp=%v, model=%q, prov=%q", adp, modelName, prov)
+	}
+
+	// 3. Bare model without provider prefix fails fast (nil adapter)
+	adp, modelName, prov = r.selectAdapter("gpt-4o")
+	if adp != nil {
+		t.Errorf("Expected bare model 'gpt-4o' to fail fast with nil adapter, got %v", adp)
+	}
+
+	// 4. Unknown provider prefix fails fast (nil adapter)
+	adp, modelName, prov = r.selectAdapter("unknown-provider/gpt-4o")
+	if adp != nil {
+		t.Errorf("Expected unknown provider to return nil adapter, got %v", adp)
+	}
+}
