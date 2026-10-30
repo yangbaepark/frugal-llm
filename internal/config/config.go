@@ -246,6 +246,30 @@ func loadYAMLConfig(path string) (*Config, error) {
 		cfg.Providers[pName] = p
 	}
 
+	var activeClassifiers []ClassifierConfig
+	for _, rawCl := range raw.DynamicRouting.Classifiers {
+		cl := rawCl
+		cl.sync()
+		switch strings.ToLower(cl.Type) {
+		case "system-one":
+			if !cl.SystemOne.IsActive() {
+				logger.Debugf("Classifier '%s' skipped (inactive System One / missing credentials)", cl.Name)
+				continue
+			}
+			activeClassifiers = append(activeClassifiers, cl)
+		case "llm":
+			pName := strings.ToLower(strings.TrimSpace(cl.LLM.Provider))
+			if _, active := cfg.Providers[pName]; !active {
+				logger.Debugf("Classifier '%s' skipped (inactive provider '%s')", cl.Name, cl.LLM.Provider)
+				continue
+			}
+			activeClassifiers = append(activeClassifiers, cl)
+		default:
+			activeClassifiers = append(activeClassifiers, cl)
+		}
+	}
+	cfg.DynamicRouting.Classifiers = activeClassifiers
+
 	return cfg, nil
 }
 
@@ -365,7 +389,7 @@ func (c *Config) Validate() error {
 	}
 
 	if len(c.DynamicRouting.Classifiers) == 0 {
-		return fmt.Errorf("configuration error: dynamic_routing requires at least one classifier configured in 'classifiers:' list")
+		return fmt.Errorf("configuration error: no active classifiers found in dynamic routing pipeline (check classifier API key / provider credentials)")
 	}
 
 	for i := range c.DynamicRouting.Classifiers {
@@ -382,6 +406,9 @@ func (c *Config) Validate() error {
 			if cl.SystemOne.ConfidenceThreshold < 0.0 || cl.SystemOne.ConfidenceThreshold > 1.0 {
 				return fmt.Errorf("configuration error: classifier '%s' confidence_threshold must be between 0.0 and 1.0", cl.Name)
 			}
+			if !cl.SystemOne.IsActive() {
+				return fmt.Errorf("configuration error: System One classifier '%s' is inactive (missing API key or endpoint)", cl.Name)
+			}
 		}
 		if strings.ToLower(cl.Type) == "llm" {
 			if strings.TrimSpace(cl.LLM.Provider) == "" {
@@ -394,9 +421,19 @@ func (c *Config) Validate() error {
 			if c.DefinedProviders != nil && !c.DefinedProviders[pName] {
 				return fmt.Errorf("configuration error: classifier provider '%s' is not defined in providers list", cl.LLM.Provider)
 			}
-			_, active := c.Providers[pName]
+			pConfig, active := c.Providers[pName]
 			if !active {
-				logger.Debugf("Classifier '%s' references provider '%s' which is currently inactive. It will be skipped at runtime unless its credentials become active.", cl.Name, cl.LLM.Provider)
+				return fmt.Errorf("configuration error: classifier '%s' references inactive provider '%s' (missing credentials or endpoint)", cl.Name, cl.LLM.Provider)
+			}
+			modelFound := false
+			for _, m := range pConfig.Models {
+				if strings.EqualFold(m.Name, cl.LLM.Model) {
+					modelFound = true
+					break
+				}
+			}
+			if !modelFound {
+				return fmt.Errorf("configuration error: classifier '%s' model '%s' is not listed under provider '%s' models", cl.Name, cl.LLM.Model, cl.LLM.Provider)
 			}
 		}
 	}

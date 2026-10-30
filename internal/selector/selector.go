@@ -123,12 +123,13 @@ func NewDynamicSelector(cfg config.DynamicRoutingConfig, providerConfigs map[str
 	}
 
 	return &DynamicSelector{
-		cfg:        cfg,
-		providers:  providerGroups,
-		targetsMap: targetsMap,
-		aliasesMap: aliasesMap,
-		executor:   exec,
-		promptTmpl: tmpl,
+		cfg:             cfg,
+		providers:       providerGroups,
+		targetsMap:      targetsMap,
+		aliasesMap:      aliasesMap,
+		activeProviders: activeProviders,
+		executor:        exec,
+		promptTmpl:      tmpl,
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
@@ -156,6 +157,10 @@ func (s *DynamicSelector) ShouldSelect(modelName string) bool {
 
 // SelectModel evaluates the prompt through the prioritized classifiers pipeline.
 func (s *DynamicSelector) SelectModel(ctx context.Context, req *model.ChatCompletionRequest) (string, string) {
+	if len(s.cfg.Classifiers) == 0 {
+		return "", "no active classifiers configured in dynamic routing pipeline"
+	}
+
 	for _, c := range s.cfg.Classifiers {
 		switch strings.ToLower(c.Type) {
 		case "system-one":

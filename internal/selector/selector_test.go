@@ -52,8 +52,8 @@ func testConfig() config.DynamicRoutingConfig {
 				Name: "llm-classifier",
 				Type: "llm",
 				LLM: config.LLMClassifierConfig{
-					Provider:           "lmstudio",
-					Model:              "local-model",
+					Provider:           "openai",
+					Model:              "gpt-5.6-sol",
 					TimeoutMS:          1000,
 					PromptTemplatePath: "../../templates/classifier_prompt.tmpl",
 				},

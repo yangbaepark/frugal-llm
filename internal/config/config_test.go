@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -132,6 +133,44 @@ func TestConfigValidationNonExistentClassifierProvider(t *testing.T) {
 	}
 }
 
+func TestConfigValidationNonExistentClassifierModel(t *testing.T) {
+	cfg := &Config{
+		Providers: map[string]ProviderConfig{
+			"openai": {
+				Name:    "openai",
+				Type:    "openai",
+				BaseURL: "https://api.openai.com/v1",
+				Models: []ModelInfo{
+					{Name: "gpt-4o", Description: "Flagship model"},
+				},
+			},
+		},
+		DefinedProviders: map[string]bool{
+			"openai": true,
+		},
+		DynamicRouting: DynamicRoutingConfig{
+			Classifiers: []ClassifierConfig{
+				{
+					Name: "llm-classifier",
+					Type: "llm",
+					LLM: LLMClassifierConfig{
+						Provider: "openai",
+						Model:    "non-existent-model", // Not in openai's models list
+					},
+				},
+			},
+		},
+	}
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatalf("Expected error when LLM classifier model is not listed in provider models, got nil")
+	}
+	if !strings.Contains(err.Error(), "not listed under provider 'openai' models") {
+		t.Errorf("Expected error to mention model not listed under provider models, got: %v", err)
+	}
+}
+
 func TestEnvVarExpansionInConfig(t *testing.T) {
 	t.Setenv("TEST_FRUGAL_OPENAI_KEY", "sk-test-openai-12345")
 	t.Setenv("TEST_FRUGAL_GEMINI_KEY", "AIzaSyTestGemini67890")
@@ -252,6 +291,7 @@ dynamic_routing:
     - name: "my-system-one"
       type: "system-one"
       base_url: "https://api.typesafe.ai/v1"
+      api_key: "ts-test-key"
       model: "jev-latest"
       confidence_threshold: 0.75
       timeout_ms: 2500
@@ -505,5 +545,101 @@ dynamic_routing:
 	// Bedrock must be skipped entirely
 	if _, ok := cfg.Providers["bedrock"]; ok {
 		t.Errorf("Expected bedrock provider to be skipped, but it was registered")
+	}
+}
+
+func TestActiveClassifierFilteringAtStartup(t *testing.T) {
+	t.Setenv("TEST_FILTER_OPENAI_KEY", "sk-valid-key")
+
+	tmpFile, err := os.CreateTemp("", "config_filter_classifiers_*.yaml")
+	if err != nil {
+		t.Fatalf("Failed to create temp config file: %v", err)
+	}
+	defer os.Remove(tmpFile.Name())
+
+	content := `
+server:
+  port: "8080"
+providers:
+  - name: "openai"
+    type: "openai"
+    base_url: "https://api.openai.com/v1"
+    api_key: "${TEST_FILTER_OPENAI_KEY}"
+    models:
+      - name: "gpt-4o"
+  - name: "gemini"
+    type: "openai"
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+    api_key: "${UNSET_GEMINI_KEY}"
+    models:
+      - name: "gemini-flash"
+dynamic_routing:
+  classifiers:
+    - name: "remote-system-one"
+      type: "system-one"
+      base_url: "https://api.typesafe.ai/v1"
+      api_key: "${UNSET_TYPESAFE_KEY}"
+    - name: "gemini-classifier"
+      type: "llm"
+      provider: "gemini"
+      model: "gemini-flash"
+    - name: "openai-classifier"
+      type: "llm"
+      provider: "openai"
+      model: "gpt-4o"
+`
+	if _, err := tmpFile.WriteString(content); err != nil {
+		t.Fatalf("Failed to write temp file: %v", err)
+	}
+	tmpFile.Close()
+
+	cfg, err := LoadConfig(tmpFile.Name())
+	if err != nil {
+		t.Fatalf("LoadConfig failed: %v", err)
+	}
+
+	// Only openai-classifier should remain active
+	if len(cfg.DynamicRouting.Classifiers) != 1 {
+		t.Fatalf("Expected exactly 1 active classifier, got %d", len(cfg.DynamicRouting.Classifiers))
+	}
+	if cfg.DynamicRouting.Classifiers[0].Name != "openai-classifier" {
+		t.Errorf("Expected 'openai-classifier' to be active, got %s", cfg.DynamicRouting.Classifiers[0].Name)
+	}
+}
+
+func TestNoActiveClassifiersFailsStartup(t *testing.T) {
+	tmpFile, err := os.CreateTemp("", "config_no_classifiers_*.yaml")
+	if err != nil {
+		t.Fatalf("Failed to create temp config file: %v", err)
+	}
+	defer os.Remove(tmpFile.Name())
+
+	content := `
+server:
+  port: "8080"
+providers:
+  - name: "local"
+    type: "openai"
+    base_url: "http://localhost:1234/v1"
+    models:
+      - name: "local-model"
+dynamic_routing:
+  classifiers:
+    - name: "remote-system-one"
+      type: "system-one"
+      base_url: "https://api.typesafe.ai/v1"
+      api_key: "${NON_EXISTENT_KEY}"
+`
+	if _, err := tmpFile.WriteString(content); err != nil {
+		t.Fatalf("Failed to write temp file: %v", err)
+	}
+	tmpFile.Close()
+
+	_, err = LoadConfig(tmpFile.Name())
+	if err == nil {
+		t.Fatalf("Expected LoadConfig to fail when no classifiers are active, but got nil error")
+	}
+	if !strings.Contains(err.Error(), "no active classifiers found") {
+		t.Errorf("Expected error to mention no active classifiers found, got: %v", err)
 	}
 }
