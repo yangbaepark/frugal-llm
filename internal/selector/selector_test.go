@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"frugal-llm/internal/config"
 	"frugal-llm/internal/model"
@@ -146,8 +147,7 @@ func TestFormatTargetModel(t *testing.T) {
 	}
 }
 
-func TestExtractPromptSingleMessageExceedsLimit(t *testing.T) {
-	// 1. Single prompt exceeding limit: Should use 100% of maxChars (not capped at 40%)
+func TestChatMessagesToSegmentsSingleMessageExceedsLimit(t *testing.T) {
 	longPrompt := strings.Repeat("A", 3000)
 	req := &model.ChatCompletionRequest{
 		Messages: []model.ChatMessage{
@@ -156,21 +156,19 @@ func TestExtractPromptSingleMessageExceedsLimit(t *testing.T) {
 	}
 
 	maxChars := 1000
-	extracted := ExtractPrompt(req, maxChars)
+	segs := ChatMessagesToSegments(req.Messages)
+	extracted := BuildClassificationPrompt(segs, maxChars)
 
-	if !strings.HasSuffix(extracted, "... [truncated]") {
+	if !strings.Contains(extracted, "… [truncated] …") {
 		t.Errorf("Expected truncated output, got: %s", extracted)
 	}
 
-	// Length should be maxChars + len("... [truncated]")
-	expectedLen := maxChars + len("... [truncated]")
-	if len(extracted) != expectedLen {
-		t.Errorf("Expected extracted length %d (100%% of budget), got %d", expectedLen, len(extracted))
+	if utf8.RuneCountInString(extracted) > maxChars {
+		t.Errorf("Expected extracted length <= %d, got %d", maxChars, utf8.RuneCountInString(extracted))
 	}
 }
 
-func TestExtractPromptMultiMessageUnderLimit(t *testing.T) {
-	// 2. Multi-turn session under limit: Should NOT truncate any message
+func TestChatMessagesToSegmentsMultiMessageUnderLimit(t *testing.T) {
 	req := &model.ChatCompletionRequest{
 		Messages: []model.ChatMessage{
 			{Role: "system", Content: "System instructions"},
@@ -181,22 +179,20 @@ func TestExtractPromptMultiMessageUnderLimit(t *testing.T) {
 		},
 	}
 
-	extracted := ExtractPrompt(req, 2000)
-	if strings.Contains(extracted, "... [truncated]") {
+	segs := ChatMessagesToSegments(req.Messages)
+	extracted := BuildClassificationPrompt(segs, 2000)
+	if strings.Contains(extracted, "[truncated]") || strings.Contains(extracted, "omitted") {
 		t.Errorf("Did not expect any truncation when under limit, got: %s", extracted)
 	}
-	if !strings.Contains(extracted, "[Initial Goal]: Initial Goal: Build a Go HTTP router server") {
+	if !strings.Contains(extracted, "Initial Goal: Build a Go HTTP router server") {
 		t.Errorf("Extracted prompt missing initial goal: %s", extracted)
 	}
-	if !strings.Contains(extracted, "[Recent Prompt]: Latest prompt: Fix routing deadlock in ServeHTTP") {
+	if !strings.Contains(extracted, "Latest prompt: Fix routing deadlock in ServeHTTP") {
 		t.Errorf("Extracted prompt missing latest prompt: %s", extracted)
 	}
 }
 
-func TestExtractPromptMultiMessageOverLimitLargeInitial(t *testing.T) {
-	// 3. Multi-turn session over limit with huge initial prompt:
-	// Initial prompt (3000 chars) + Recent prompt (400 chars) with maxChars = 1000.
-	// Initial goal should be capped at ~40% (400 chars), allowing recent prompt to be included!
+func TestChatMessagesToSegmentsMultiMessageOverLimitLargeInitial(t *testing.T) {
 	hugeInitial := strings.Repeat("X", 3000)
 	recentPrompt := "Latest request: Fix race condition"
 	req := &model.ChatCompletionRequest{
@@ -208,16 +204,17 @@ func TestExtractPromptMultiMessageOverLimitLargeInitial(t *testing.T) {
 	}
 
 	maxChars := 1000
-	extracted := ExtractPrompt(req, maxChars)
+	segs := ChatMessagesToSegments(req.Messages)
+	extracted := BuildClassificationPrompt(segs, maxChars)
 
-	if !strings.Contains(extracted, "[Initial Goal]:") {
-		t.Errorf("Expected [Initial Goal] header, got: %s", extracted)
+	if !strings.Contains(extracted, "[User]") {
+		t.Errorf("Expected [User] header, got: %s", extracted)
 	}
-	if !strings.Contains(extracted, "[Recent Prompt]: Latest request: Fix race condition") {
+	if !strings.Contains(extracted, "Latest request: Fix race condition") {
 		t.Errorf("Expected recent prompt to be preserved, got: %s", extracted)
 	}
-	if !strings.Contains(extracted, "... [truncated]") {
-		t.Errorf("Expected initial prompt to be truncated, got: %s", extracted)
+	if utf8.RuneCountInString(extracted) > maxChars {
+		t.Errorf("Expected extracted length <= %d, got %d", maxChars, utf8.RuneCountInString(extracted))
 	}
 }
 
@@ -423,5 +420,45 @@ func TestSystemOneClassifierAllFailFallbackToDefault(t *testing.T) {
 	}
 	if !strings.Contains(reason, "all classifiers failed") {
 		t.Errorf("Expected fail-fast reason, got %v", reason)
+	}
+}
+
+func TestPartialTargetMatchPrefersLongestPrefixDeterministically(t *testing.T) {
+	providers := map[string]config.ProviderConfig{
+		"openai": {
+			Name: "openai",
+			Type: "openai",
+			Models: []config.ModelInfo{
+				{Name: "gpt-5", Description: "Base model"},
+				{Name: "gpt-5-mini", Description: "Mini model"},
+			},
+		},
+	}
+	cfg := config.DynamicRoutingConfig{
+		TriggerMode: "always",
+		AutoAliases: []string{"auto"},
+		Classifiers: []config.ClassifierConfig{
+			{
+				Name: "llm-classifier",
+				Type: "llm",
+				LLM: config.LLMClassifierConfig{
+					Provider:  "openai",
+					Model:     "gpt-5-mini",
+					TimeoutMS: 1000,
+				},
+			},
+		},
+	}
+	// Verbose classifier output containing "openai/gpt-5-mini", which also has "openai/gpt-5" as a prefix.
+	exec := &mockExecutor{response: "Selected target: openai/gpt-5-mini"}
+	for i := 0; i < 50; i++ {
+		sel := NewDynamicSelector(cfg, providers, exec)
+		req := &model.ChatCompletionRequest{
+			Messages: []model.ChatMessage{{Role: "user", Content: "Quick question"}},
+		}
+		gotModel, _ := sel.SelectModel(context.Background(), req)
+		if gotModel != "openai/gpt-5-mini" {
+			t.Fatalf("Iteration %d: expected 'openai/gpt-5-mini', got %q", i, gotModel)
+		}
 	}
 }

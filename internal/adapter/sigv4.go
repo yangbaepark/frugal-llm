@@ -23,11 +23,8 @@ func SignBedrockRequest(method, endpointURL string, body []byte, creds AWSCreden
 	payloadHashBytes := sha256.Sum256(body)
 	payloadHash := hex.EncodeToString(payloadHashBytes[:])
 
-	// Canonical headers map (keys must be lowercase)
-	canonicalURI := parsedURL.EscapedPath()
-	if canonicalURI == "" {
-		canonicalURI = "/"
-	}
+	// Canonical URI must RFC 3986 percent-encode each path segment (including ':' in Bedrock model IDs).
+	canonicalURI := canonicalizeURIPath(parsedURL.Path)
 
 	host := parsedURL.Host
 	if host == "" {
@@ -110,4 +107,29 @@ func getSignatureKey(key, dateStamp, regionName, serviceName string) []byte {
 	kService := hmacSHA256(kRegion, []byte(serviceName))
 	kSigning := hmacSHA256(kService, []byte("aws4_request"))
 	return kSigning
+}
+
+func canonicalizeURIPath(rawPath string) string {
+	if rawPath == "" {
+		return "/"
+	}
+	segments := strings.Split(rawPath, "/")
+	for i, seg := range segments {
+		segments[i] = awsURIEncode(seg)
+	}
+	return strings.Join(segments, "/")
+}
+
+func awsURIEncode(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+			c == '-' || c == '_' || c == '.' || c == '~' {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
 }

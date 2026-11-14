@@ -39,6 +39,14 @@ func (a *AzureAdapter) Name() string {
 	return "Azure"
 }
 
+func (a *AzureAdapter) AuthHeaders() map[string]string {
+	headers := make(map[string]string)
+	if a.APIKey != "" {
+		headers["api-key"] = a.APIKey
+	}
+	return headers
+}
+
 func (a *AzureAdapter) BuildRequest(req *model.ChatCompletionRequest) ([]byte, string, map[string]string, error) {
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -93,6 +101,7 @@ func (a *AzureAdapter) HandleStream(ctx context.Context, resp *http.Response, w 
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 	for scanner.Scan() {
 		select {
 		case <-ctx.Done():

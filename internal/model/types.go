@@ -14,19 +14,45 @@ type ContentPart struct {
 
 // ChatMessage represents a single message in a chat conversation.
 type ChatMessage struct {
-	Role      string      `json:"role"`
-	Content   string      `json:"content"`
-	Name      string      `json:"name,omitempty"`
-	ToolCalls interface{} `json:"tool_calls,omitempty"`
+	Role       string          `json:"role"`
+	Content    string          `json:"content"`
+	RawContent json.RawMessage `json:"-"`
+	Name       string          `json:"name,omitempty"`
+	ToolCalls  interface{}     `json:"tool_calls,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+}
+
+// MarshalJSON preserves structured array content (e.g. multimodal parts) when present,
+// otherwise marshaling Content as a standard string.
+func (m ChatMessage) MarshalJSON() ([]byte, error) {
+	type plainChatMessage struct {
+		Role       string      `json:"role"`
+		Content    interface{} `json:"content"`
+		Name       string      `json:"name,omitempty"`
+		ToolCalls  interface{} `json:"tool_calls,omitempty"`
+		ToolCallID string      `json:"tool_call_id,omitempty"`
+	}
+	var content interface{} = m.Content
+	if len(m.RawContent) > 0 {
+		content = m.RawContent
+	}
+	return json.Marshal(plainChatMessage{
+		Role:       m.Role,
+		Content:    content,
+		Name:       m.Name,
+		ToolCalls:  m.ToolCalls,
+		ToolCallID: m.ToolCallID,
+	})
 }
 
 // UnmarshalJSON implements flexible unmarshaling for ChatMessage to support both string and array-based content payloads.
 func (m *ChatMessage) UnmarshalJSON(data []byte) error {
 	var raw struct {
-		Role      string          `json:"role"`
-		Content   json.RawMessage `json:"content"`
-		Name      string          `json:"name,omitempty"`
-		ToolCalls interface{}     `json:"tool_calls,omitempty"`
+		Role       string          `json:"role"`
+		Content    json.RawMessage `json:"content"`
+		Name       string          `json:"name,omitempty"`
+		ToolCalls  interface{}     `json:"tool_calls,omitempty"`
+		ToolCallID string          `json:"tool_call_id,omitempty"`
 	}
 
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -36,6 +62,8 @@ func (m *ChatMessage) UnmarshalJSON(data []byte) error {
 	m.Role = raw.Role
 	m.Name = raw.Name
 	m.ToolCalls = raw.ToolCalls
+	m.ToolCallID = raw.ToolCallID
+	m.RawContent = nil
 
 	if len(raw.Content) == 0 || string(raw.Content) == "null" {
 		m.Content = ""
@@ -52,6 +80,7 @@ func (m *ChatMessage) UnmarshalJSON(data []byte) error {
 	// 2. Try array of ContentPart (structured text/multimodal)
 	var parts []ContentPart
 	if err := json.Unmarshal(raw.Content, &parts); err == nil {
+		m.RawContent = append(json.RawMessage(nil), raw.Content...)
 		var sb strings.Builder
 		for _, p := range parts {
 			if p.Text != "" {

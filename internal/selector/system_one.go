@@ -188,9 +188,10 @@ func (s *DynamicSelector) classifyWithSystemOne(ctx context.Context, cfg config.
 		return target, nil
 	}
 
-	// Partial target match
-	for targetKey, canonicalTarget := range s.targetsMap {
+	// Partial target match (longest key first for deterministic prefix disambiguation)
+	for _, targetKey := range s.targetKeys {
 		if strings.Contains(lowerChoice, targetKey) {
+			canonicalTarget := s.targetsMap[targetKey]
 			logger.Debugf("[Classifier:SystemOne] Partial matched target: '%s'", canonicalTarget)
 			return canonicalTarget, nil
 		}

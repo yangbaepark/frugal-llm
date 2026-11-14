@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"text/template"
 	"time"
@@ -25,9 +26,10 @@ const defaultClassifierPromptTmpl = `You are an AI routing classifier. DO NOT an
 Your ONLY task is to analyze the user's prompt and select the EXACT candidate provider and model (formatted as "provider/model") that is most cost-efficient and capable for the prompt's subject matter and complexity.
 
 AVAILABLE PROVIDERS & MODELS:
-{{range .Providers}}Provider: "{{.Name}}" (Type: {{.Type}})
-{{range .Models}}  - Target: "{{$.Name}}/{{.Name}}"
-    Description: {{.Description}}
+{{range $p := .Providers}}Provider: "{{$p.Name}}" (Type: {{$p.Type}})
+{{range $m := $p.Models}}  - Target: "{{$p.Name}}/{{$m.Name}}"
+    Cost Factor: {{if $m.CostFactor}}{{$m.CostFactor}}{{else}}$${{end}}
+    Description: {{$m.Description}}
 {{end}}
 {{end}}
 CRITICAL INSTRUCTIONS:
@@ -59,11 +61,13 @@ type DynamicSelector struct {
 	cfg             config.DynamicRoutingConfig
 	providers       []ProviderGroup
 	targetsMap      map[string]string // maps lower-case target strings to canonical "provider/model"
+	targetKeys      []string          // lower-case target keys sorted by descending length for deterministic partial matching
 	aliasesMap      map[string]bool
 	activeProviders map[string]bool
 	executor        ClassificationExecutor
 	promptTmpl      *template.Template
 	httpClient      *http.Client
+	sessionStore    *SessionStore
 }
 
 // NewDynamicSelector initializes dynamic routing rules and builds candidate provider model pools.
@@ -76,8 +80,16 @@ func NewDynamicSelector(cfg config.DynamicRoutingConfig, providerConfigs map[str
 	activeProviders := make(map[string]bool)
 	var providerGroups []ProviderGroup
 	targetsMap := make(map[string]string)
+	var targetKeys []string
 
-	for pName, pConfig := range providerConfigs {
+	var providerNames []string
+	for pName := range providerConfigs {
+		providerNames = append(providerNames, pName)
+	}
+	sort.Strings(providerNames)
+
+	for _, pName := range providerNames {
+		pConfig := providerConfigs[pName]
 		activeProviders[strings.ToLower(pName)] = true
 		if len(pConfig.Models) > 0 {
 			group := ProviderGroup{
@@ -88,10 +100,21 @@ func NewDynamicSelector(cfg config.DynamicRoutingConfig, providerConfigs map[str
 			providerGroups = append(providerGroups, group)
 			for _, m := range pConfig.Models {
 				canonical := FormatTargetModel(pName, m.Name)
-				targetsMap[strings.ToLower(canonical)] = canonical
+				lowerKey := strings.ToLower(canonical)
+				if _, exists := targetsMap[lowerKey]; !exists {
+					targetKeys = append(targetKeys, lowerKey)
+				}
+				targetsMap[lowerKey] = canonical
 			}
 		}
 	}
+
+	sort.Slice(targetKeys, func(i, j int) bool {
+		if len(targetKeys[i]) != len(targetKeys[j]) {
+			return len(targetKeys[i]) > len(targetKeys[j])
+		}
+		return targetKeys[i] < targetKeys[j]
+	})
 
 	var tmpl *template.Template
 	tmplPath := ""
@@ -122,10 +145,20 @@ func NewDynamicSelector(cfg config.DynamicRoutingConfig, providerConfigs map[str
 		tmpl = t
 	}
 
+	ttl := time.Duration(cfg.SessionTTL) * time.Second
+	if ttl <= 0 {
+		ttl = 2 * time.Hour
+	}
+	maxEntries := cfg.SessionMaxEntries
+	if maxEntries <= 0 {
+		maxEntries = 10000
+	}
+
 	return &DynamicSelector{
 		cfg:             cfg,
 		providers:       providerGroups,
 		targetsMap:      targetsMap,
+		targetKeys:      targetKeys,
 		aliasesMap:      aliasesMap,
 		activeProviders: activeProviders,
 		executor:        exec,
@@ -133,7 +166,13 @@ func NewDynamicSelector(cfg config.DynamicRoutingConfig, providerConfigs map[str
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
+		sessionStore: NewSessionStore(ttl, maxEntries),
 	}
+}
+
+// IsAutoAlias returns true if modelName is an explicitly configured auto alias.
+func (s *DynamicSelector) IsAutoAlias(modelName string) bool {
+	return s.aliasesMap[strings.ToLower(strings.TrimSpace(modelName))]
 }
 
 // ShouldSelect returns true if dynamic routing should be applied to the requested model.
@@ -157,6 +196,12 @@ func (s *DynamicSelector) ShouldSelect(modelName string) bool {
 
 // SelectModel evaluates the prompt through the prioritized classifiers pipeline.
 func (s *DynamicSelector) SelectModel(ctx context.Context, req *model.ChatCompletionRequest) (string, string) {
+	segs := ChatMessagesToSegments(req.Messages)
+	return s.SelectModelFromSegments(ctx, segs)
+}
+
+// SelectModelFromSegments evaluates segments through the prioritized classifiers pipeline.
+func (s *DynamicSelector) SelectModelFromSegments(ctx context.Context, segs []Segment) (string, string) {
 	if len(s.cfg.Classifiers) == 0 {
 		return "", "no active classifiers configured in dynamic routing pipeline"
 	}
@@ -168,7 +213,7 @@ func (s *DynamicSelector) SelectModel(ctx context.Context, req *model.ChatComple
 				logger.Debugf("[Classifier] Skipping System One classifier '%s' (inactive: missing API key for remote endpoint '%s')", c.Name, c.SystemOne.BaseURL)
 				continue
 			}
-			prompt := ExtractPrompt(req, c.SystemOne.MaxPromptChars)
+			prompt := BuildClassificationPrompt(segs, c.SystemOne.MaxPromptChars)
 			if prompt == "" {
 				continue
 			}
@@ -184,7 +229,7 @@ func (s *DynamicSelector) SelectModel(ctx context.Context, req *model.ChatComple
 				logger.Debugf("[Classifier] Skipping LLM classifier '%s' (inactive provider '%s')", c.Name, c.LLM.Provider)
 				continue
 			}
-			prompt := ExtractPrompt(req, c.LLM.MaxPromptChars)
+			prompt := BuildClassificationPrompt(segs, c.LLM.MaxPromptChars)
 			if prompt == "" {
 				continue
 			}
@@ -243,9 +288,10 @@ func (s *DynamicSelector) classifyWithLLM(ctx context.Context, cfg config.LLMCla
 		return target, nil
 	}
 
-	// Partial target match
-	for targetKey, canonicalTarget := range s.targetsMap {
+	// Partial target match (longest key first for deterministic prefix disambiguation)
+	for _, targetKey := range s.targetKeys {
 		if strings.Contains(cleaned, targetKey) {
+			canonicalTarget := s.targetsMap[targetKey]
 			logger.Debugf("[Classifier] Partial matched target: '%s'", canonicalTarget)
 			return canonicalTarget, nil
 		}
@@ -260,85 +306,4 @@ func FormatTargetModel(provider, modelName string) string {
 	return strings.TrimSpace(provider) + "/" + strings.TrimSpace(modelName)
 }
 
-// ExtractPrompt collects user prompts while enforcing maxChars. Truncation occurs ONLY if total combined content size exceeds maxChars.
-func ExtractPrompt(req *model.ChatCompletionRequest, maxChars int) string {
-	if maxChars <= 0 {
-		maxChars = 2000
-	}
-	if len(req.Messages) == 0 {
-		return ""
-	}
 
-	// 1. Collect non-empty user message contents
-	var userMsgs []string
-	for _, m := range req.Messages {
-		if strings.EqualFold(m.Role, "user") && strings.TrimSpace(m.Content) != "" {
-			userMsgs = append(userMsgs, strings.TrimSpace(m.Content))
-		}
-	}
-
-	if len(userMsgs) == 0 {
-		fallback := strings.TrimSpace(req.Messages[len(req.Messages)-1].Content)
-		if len(fallback) > maxChars {
-			return fallback[:maxChars] + "... [truncated]"
-		}
-		return fallback
-	}
-
-	// Single user message: use up to 100% of maxChars
-	if len(userMsgs) == 1 {
-		msg := userMsgs[0]
-		if len(msg) > maxChars {
-			return msg[:maxChars] + "... [truncated]"
-		}
-		return msg
-	}
-
-	// Multiple user messages: calculate total un-truncated length
-	totalLen := 0
-	for _, msg := range userMsgs {
-		totalLen += len(msg)
-	}
-
-	// If total combined content fits within maxChars, return all messages completely
-	if totalLen <= maxChars {
-		var parts []string
-		parts = append(parts, fmt.Sprintf("[Initial Goal]: %s", userMsgs[0]))
-		for i := 1; i < len(userMsgs); i++ {
-			parts = append(parts, fmt.Sprintf("[Recent Prompt]: %s", userMsgs[i]))
-		}
-		return strings.Join(parts, "\n---\n")
-	}
-
-	// Combined content EXCEEDS maxChars. Dynamically balance Initial Goal (40%) vs Recent Requests (60%)
-	recentCap := int(float64(maxChars) * 0.6)
-	initialCap := maxChars - recentCap
-
-	firstMsg := userMsgs[0]
-	if len(firstMsg) > initialCap {
-		firstMsg = firstMsg[:initialCap] + "... [truncated]"
-	}
-	firstHeader := fmt.Sprintf("[Initial Goal]: %s", firstMsg)
-	usedChars := len(firstHeader)
-
-	var recentParts []string
-	for i := len(userMsgs) - 1; i > 0; i-- {
-		msg := userMsgs[i]
-		header := fmt.Sprintf("[Recent Prompt]: %s", msg)
-		needed := len(header) + 5
-
-		if usedChars+needed > maxChars {
-			rem := maxChars - usedChars - 25
-			if rem > 80 {
-				recentParts = append([]string{fmt.Sprintf("[Recent Prompt]: %s... [truncated]", msg[:rem])}, recentParts...)
-			}
-			break
-		}
-
-		recentParts = append([]string{header}, recentParts...)
-		usedChars += needed
-	}
-
-	parts := append([]string{firstHeader}, recentParts...)
-	return strings.Join(parts, "\n---\n")
-}

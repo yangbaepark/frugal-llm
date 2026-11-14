@@ -78,9 +78,11 @@ type ClassifierConfig struct {
 
 // DynamicRoutingConfig holds settings for dynamic provider/model selection and prioritized classifiers pipeline.
 type DynamicRoutingConfig struct {
-	TriggerMode string             `yaml:"trigger_mode"` // "always", "alias_only", "alias_or_unprefixed"
-	AutoAliases []string           `yaml:"auto_aliases"`
-	Classifiers []ClassifierConfig `yaml:"classifiers"`
+	TriggerMode       string             `yaml:"trigger_mode"` // "always", "alias_only", "alias_or_unprefixed"
+	AutoAliases       []string           `yaml:"auto_aliases"`
+	SessionTTL        int                `yaml:"session_ttl,omitempty"`         // Sliding TTL for Responses sessions in seconds (default: 7200)
+	SessionMaxEntries int                `yaml:"session_max_entries,omitempty"` // Max entries in LRU session cache (default: 10000)
+	Classifiers       []ClassifierConfig `yaml:"classifiers"`
 }
 
 // ModelInfo defines a supported model under a provider instance with use-case description and cost factor.
@@ -92,9 +94,10 @@ type ModelInfo struct {
 
 // ServerConfig holds server-level configuration settings.
 type ServerConfig struct {
-	Port     string `yaml:"port"`
-	APIKey   string `yaml:"api_key"`
-	LogLevel string `yaml:"log_level"` // "debug", "info", "warn", "error"
+	Port                  string `yaml:"port"`
+	APIKey                string `yaml:"api_key"`
+	LogLevel              string `yaml:"log_level"` // "debug", "info", "warn", "error"
+	MaxResponsesBodyBytes int64  `yaml:"max_responses_body_bytes,omitempty"`
 }
 
 // ProviderConfig represents configuration for a specific provider instance.
@@ -119,12 +122,13 @@ type RawYAMLConfig struct {
 
 // Config is the runtime configuration used by the proxy.
 type Config struct {
-	Port             string
-	LogLevel         string
-	ProxyAPIKey      string
-	Providers        map[string]ProviderConfig
-	DefinedProviders map[string]bool
-	DynamicRouting   DynamicRoutingConfig
+	Port                  string
+	LogLevel              string
+	ProxyAPIKey           string
+	MaxResponsesBodyBytes int64
+	Providers             map[string]ProviderConfig
+	DefinedProviders      map[string]bool
+	DynamicRouting        DynamicRoutingConfig
 }
 
 // LoadConfig attempts to load configuration from YAML file and strictly validates required providers and classifier settings.
@@ -170,14 +174,32 @@ func loadYAMLConfig(path string) (*Config, error) {
 		logLevel = "debug"
 	}
 
-	cfg := &Config{
-		Port:             raw.Server.Port,
-		LogLevel:         logLevel,
-		ProxyAPIKey:      raw.Server.APIKey,
-		Providers:        make(map[string]ProviderConfig),
-		DefinedProviders: make(map[string]bool),
-		DynamicRouting:   raw.DynamicRouting,
+	maxResponsesBodyBytes := raw.Server.MaxResponsesBodyBytes
+	if maxResponsesBodyBytes <= 0 {
+		maxResponsesBodyBytes = 32 * 1024 * 1024 // 32MB default
 	}
+
+	sessionTTL := raw.DynamicRouting.SessionTTL
+	if sessionTTL <= 0 {
+		sessionTTL = 7200 // 2 hours default
+	}
+
+	sessionMaxEntries := raw.DynamicRouting.SessionMaxEntries
+	if sessionMaxEntries <= 0 {
+		sessionMaxEntries = 10000 // 10000 entries default
+	}
+
+	cfg := &Config{
+		Port:                  raw.Server.Port,
+		LogLevel:              logLevel,
+		ProxyAPIKey:           raw.Server.APIKey,
+		MaxResponsesBodyBytes: maxResponsesBodyBytes,
+		Providers:             make(map[string]ProviderConfig),
+		DefinedProviders:      make(map[string]bool),
+		DynamicRouting:        raw.DynamicRouting,
+	}
+	cfg.DynamicRouting.SessionTTL = sessionTTL
+	cfg.DynamicRouting.SessionMaxEntries = sessionMaxEntries
 
 	if cfg.Port == "" {
 		cfg.Port = "8080"
@@ -188,29 +210,6 @@ func loadYAMLConfig(path string) (*Config, error) {
 	}
 	if len(cfg.DynamicRouting.AutoAliases) == 0 {
 		cfg.DynamicRouting.AutoAliases = []string{"auto", "frugal-router"}
-	}
-
-	if len(cfg.DynamicRouting.Classifiers) == 0 {
-		zeroTemp := 0.0
-		cfg.DynamicRouting.Classifiers = []ClassifierConfig{
-			{
-				Name: "llm-classifier",
-				Type: "llm",
-				LLM: LLMClassifierConfig{
-					Provider:           "local",
-					Model:              "local-model",
-					Temperature:        &zeroTemp,
-					MaxTokens:          300,
-					TimeoutMS:          60000,
-					MaxPromptChars:     2000,
-					PromptTemplatePath: "templates/classifier_prompt.tmpl",
-				},
-			},
-		}
-	}
-
-	for i := range cfg.DynamicRouting.Classifiers {
-		cfg.DynamicRouting.Classifiers[i].sync()
 	}
 
 	for _, p := range raw.Providers {

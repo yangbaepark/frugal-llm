@@ -54,6 +54,7 @@ func main() {
 		logger.Infof("Server listening on http://localhost:%s", cfg.Port)
 		logger.Infof("  -> Health Check:      http://localhost:%s/health", cfg.Port)
 		logger.Infof("  -> Chat Completions:  http://localhost:%s/v1/chat/completions", cfg.Port)
+		logger.Infof("  -> Responses:         http://localhost:%s/v1/responses", cfg.Port)
 		logger.Infof("  -> List Models:       http://localhost:%s/v1/models", cfg.Port)
 
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

@@ -11,6 +11,7 @@ import (
 type Engine interface {
 	Execute(ctx context.Context, req *model.ChatCompletionRequest) (*model.ChatCompletionResponse, error)
 	ExecuteStream(ctx context.Context, req *model.ChatCompletionRequest, w http.ResponseWriter) error
+	ExecuteResponses(ctx context.Context, body []byte, clientHeaders http.Header, w http.ResponseWriter) error
 	ListModels() []map[string]interface{}
 }
 

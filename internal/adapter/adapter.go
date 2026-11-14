@@ -19,6 +19,11 @@ type ProviderAdapter interface {
 	HandleStream(ctx context.Context, resp *http.Response, w http.ResponseWriter) error
 }
 
+// AuthHeaderProvider is implemented by adapters that supply authentication headers for direct pass-through requests.
+type AuthHeaderProvider interface {
+	AuthHeaders() map[string]string
+}
+
 // CreateAdapter instantiates a ProviderAdapter matching the given provider type if active.
 // Returns (adapter, true) if active, or (nil, false) if inactive / missing required credentials.
 func CreateAdapter(name, provType, baseURL, apiKey string, bedrockOpts *BedrockOptions) (ProviderAdapter, bool) {

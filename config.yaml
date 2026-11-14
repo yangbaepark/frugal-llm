@@ -42,6 +42,7 @@ server:
   port: "8080"
   log_level: "debug" # Options: "debug", "info", "warn", "error"
   api_key: "" # Optional bearer key required to access the proxy
+  max_responses_body_bytes: 33554432 # Max body size in bytes for Responses API (default: 32MB)
 
 providers:
   # 1. Primary OpenAI Account
@@ -231,6 +232,8 @@ providers:
 # Dynamic Provider & Model Selection Layer
 dynamic_routing:
   trigger_mode: "always" # Options: "always", "alias_only", "alias_or_unprefixed"
+  session_ttl: 7200           # Sliding TTL for Responses API sessions in seconds (default: 2h)
+  session_max_entries: 10000  # Max LRU cache entries for session binding (default: 10000)
   auto_aliases:
     - "auto"
     - "frugal-router"

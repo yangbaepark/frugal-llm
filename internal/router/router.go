@@ -32,9 +32,10 @@ func NewRouter(cfg *config.Config) *Router {
 		cfg: cfg,
 		httpClient: &http.Client{
 			Transport: &http.Transport{
-				MaxIdleConns:        100,
-				MaxIdleConnsPerHost: 20,
-				IdleConnTimeout:     90 * time.Second,
+				MaxIdleConns:          100,
+				MaxIdleConnsPerHost:   20,
+				IdleConnTimeout:       90 * time.Second,
+				ResponseHeaderTimeout: 120 * time.Second,
 			},
 		},
 		adapters: make(map[string]adapter.ProviderAdapter),
@@ -60,7 +61,7 @@ func NewRouter(cfg *config.Config) *Router {
 	})
 
 	// 4. Register inbound protocol handlers
-	r.registerProtocolHandler(protocol.NewOpenAIProtocolHandler())
+	r.registerProtocolHandler(protocol.NewOpenAIProtocolHandler(cfg.MaxResponsesBodyBytes))
 
 	return r
 }
@@ -84,6 +85,10 @@ func (rec *statusRecorder) Flush() {
 	if f, ok := rec.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+func (rec *statusRecorder) Unwrap() http.ResponseWriter {
+	return rec.ResponseWriter
 }
 
 func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -163,10 +168,14 @@ func (r *Router) executeDirect(ctx context.Context, req *model.ChatCompletionReq
 
 	maxRetries := 0
 	maxTimeoutMS := 30000
+	var requestTimeout time.Duration
 	if hasConfig {
 		maxRetries = pConfig.MaxRetries
 		if pConfig.MaxTimeoutMS > 0 {
 			maxTimeoutMS = pConfig.MaxTimeoutMS
+		}
+		if pConfig.TimeoutMS > 0 {
+			requestTimeout = time.Duration(pConfig.TimeoutMS) * time.Millisecond
 		}
 	}
 
@@ -199,8 +208,17 @@ func (r *Router) executeDirect(ctx context.Context, req *model.ChatCompletionReq
 
 		logger.Debugf("[Execution] Outbound HTTP POST to '%s' (Provider: %s, Payload size: %d bytes)...", targetURL, providerName, len(outBody))
 
-		outReq, err := http.NewRequestWithContext(ctx, "POST", targetURL, bytes.NewBuffer(outBody))
+		attemptCtx := ctx
+		var cancel context.CancelFunc
+		if requestTimeout > 0 {
+			attemptCtx, cancel = context.WithTimeout(ctx, requestTimeout)
+		}
+
+		outReq, err := http.NewRequestWithContext(attemptCtx, "POST", targetURL, bytes.NewBuffer(outBody))
 		if err != nil {
+			if cancel != nil {
+				cancel()
+			}
 			return nil, fmt.Errorf("failed to create outbound HTTP request: %w", err)
 		}
 
@@ -210,6 +228,9 @@ func (r *Router) executeDirect(ctx context.Context, req *model.ChatCompletionReq
 
 		resp, err := r.httpClient.Do(outReq)
 		if err != nil {
+			if cancel != nil {
+				cancel()
+			}
 			logger.Errorf("[Execution] Provider [%s] unreachable: %v", providerName, err)
 			lastErr = fmt.Errorf("upstream provider unreachable: %w", err)
 			continue
@@ -218,6 +239,9 @@ func (r *Router) executeDirect(ctx context.Context, req *model.ChatCompletionReq
 		if resp.StatusCode >= 400 {
 			bodyBytes, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
+			if cancel != nil {
+				cancel()
+			}
 			logger.Errorf("[Execution] Provider [%s] returned HTTP status %d: %s", providerName, resp.StatusCode, string(bodyBytes))
 			lastErr = fmt.Errorf("upstream provider returned status %d: %s", resp.StatusCode, string(bodyBytes))
 			if resp.StatusCode >= 500 {
@@ -227,7 +251,11 @@ func (r *Router) executeDirect(ctx context.Context, req *model.ChatCompletionReq
 		}
 
 		logger.Debugf("[Execution] Provider [%s] returned HTTP status 200 OK", providerName)
-		return provAdapter.TransformResponse(resp)
+		transformed, transformErr := provAdapter.TransformResponse(resp)
+		if cancel != nil {
+			cancel()
+		}
+		return transformed, transformErr
 	}
 
 	return nil, lastErr

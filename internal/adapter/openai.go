@@ -37,6 +37,14 @@ func (a *OpenAIAdapter) Name() string {
 	return "OpenAI"
 }
 
+func (a *OpenAIAdapter) AuthHeaders() map[string]string {
+	headers := make(map[string]string)
+	if a.APIKey != "" {
+		headers["Authorization"] = fmt.Sprintf("Bearer %s", a.APIKey)
+	}
+	return headers
+}
+
 func (a *OpenAIAdapter) BuildRequest(req *model.ChatCompletionRequest) ([]byte, string, map[string]string, error) {
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -87,6 +95,7 @@ func (a *OpenAIAdapter) HandleStream(ctx context.Context, resp *http.Response, w
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 	for scanner.Scan() {
 		select {
 		case <-ctx.Done():

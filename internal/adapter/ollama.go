@@ -122,7 +122,10 @@ func (a *OllamaAdapter) HandleStream(ctx context.Context, resp *http.Response, w
 		return fmt.Errorf("response writer does not support flushing")
 	}
 
+	streamID := fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
+	created := time.Now().Unix()
 	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 	for scanner.Scan() {
 		select {
 		case <-ctx.Done():
@@ -131,10 +134,15 @@ func (a *OllamaAdapter) HandleStream(ctx context.Context, resp *http.Response, w
 			line := scanner.Bytes()
 			var oResp ollamaChatResponse
 			if err := json.Unmarshal(line, &oResp); err == nil {
+				var finishReason *string
+				if oResp.Done {
+					stop := "stop"
+					finishReason = &stop
+				}
 				chunk := model.ChatCompletionChunk{
-					ID:      fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano()),
+					ID:      streamID,
 					Object:  "chat.completion.chunk",
-					Created: time.Now().Unix(),
+					Created: created,
 					Model:   oResp.Model,
 					Choices: []model.StreamChoice{
 						{
@@ -143,6 +151,7 @@ func (a *OllamaAdapter) HandleStream(ctx context.Context, resp *http.Response, w
 								Role:    oResp.Message.Role,
 								Content: oResp.Message.Content,
 							},
+							FinishReason: finishReason,
 						},
 					},
 				}

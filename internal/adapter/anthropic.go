@@ -75,13 +75,17 @@ func (a *AnthropicAdapter) BuildRequest(req *model.ChatCompletionRequest) ([]byt
 	var anthropicMsgs []anthropicMessage
 
 	for _, msg := range req.Messages {
-		if msg.Role == "system" {
+		if strings.EqualFold(msg.Role, "system") || strings.EqualFold(msg.Role, "developer") {
 			if strings.TrimSpace(msg.Content) != "" {
 				systemPrompts = append(systemPrompts, msg.Content)
 			}
 		} else {
+			role := strings.ToLower(msg.Role)
+			if role != "user" && role != "assistant" {
+				role = "user"
+			}
 			anthropicMsgs = append(anthropicMsgs, anthropicMessage{
-				Role:    msg.Role,
+				Role:    role,
 				Content: msg.Content,
 			})
 		}
@@ -186,7 +190,10 @@ func (a *AnthropicAdapter) HandleStream(ctx context.Context, resp *http.Response
 		return fmt.Errorf("response writer does not support flushing")
 	}
 
+	streamID := fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
+	created := time.Now().Unix()
 	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 	for scanner.Scan() {
 		select {
 		case <-ctx.Done():
@@ -196,23 +203,43 @@ func (a *AnthropicAdapter) HandleStream(ctx context.Context, resp *http.Response
 			if strings.HasPrefix(line, "data: ") {
 				data := strings.TrimPrefix(line, "data: ")
 				var event anthropicStreamEvent
-				if err := json.Unmarshal([]byte(data), &event); err == nil && event.Type == "content_block_delta" {
-					chunk := model.ChatCompletionChunk{
-						ID:      fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano()),
-						Object:  "chat.completion.chunk",
-						Created: time.Now().Unix(),
-						Choices: []model.StreamChoice{
-							{
-								Index: 0,
-								Delta: model.DeltaMessage{
-									Content: event.Delta.Text,
+				if err := json.Unmarshal([]byte(data), &event); err == nil {
+					switch event.Type {
+					case "content_block_delta":
+						chunk := model.ChatCompletionChunk{
+							ID:      streamID,
+							Object:  "chat.completion.chunk",
+							Created: created,
+							Choices: []model.StreamChoice{
+								{
+									Index: 0,
+									Delta: model.DeltaMessage{
+										Content: event.Delta.Text,
+									},
 								},
 							},
-						},
+						}
+						chunkBytes, _ := json.Marshal(chunk)
+						fmt.Fprintf(w, "data: %s\n\n", string(chunkBytes))
+						flusher.Flush()
+					case "message_stop":
+						stopReason := "stop"
+						chunk := model.ChatCompletionChunk{
+							ID:      streamID,
+							Object:  "chat.completion.chunk",
+							Created: created,
+							Choices: []model.StreamChoice{
+								{
+									Index:        0,
+									Delta:        model.DeltaMessage{},
+									FinishReason: &stopReason,
+								},
+							},
+						}
+						chunkBytes, _ := json.Marshal(chunk)
+						fmt.Fprintf(w, "data: %s\n\n", string(chunkBytes))
+						flusher.Flush()
 					}
-					chunkBytes, _ := json.Marshal(chunk)
-					fmt.Fprintf(w, "data: %s\n\n", string(chunkBytes))
-					flusher.Flush()
 				}
 			}
 		}

@@ -102,7 +102,7 @@ func (a *BedrockAdapter) BuildRequest(req *model.ChatCompletionRequest) ([]byte,
 	var messages []bedrockMessage
 
 	for _, msg := range req.Messages {
-		if strings.EqualFold(msg.Role, "system") {
+		if strings.EqualFold(msg.Role, "system") || strings.EqualFold(msg.Role, "developer") {
 			if strings.TrimSpace(msg.Content) != "" {
 				systems = append(systems, bedrockSystemContent{Text: msg.Content})
 			}
