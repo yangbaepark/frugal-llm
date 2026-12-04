@@ -119,7 +119,7 @@ The sticky session key is derived using the first available value:
 - **Sliding TTL:** Every request received within an active session refreshes the session's expiration window (configurable via `dynamic_routing.session_ttl`, default `7200` seconds / 2 hours).
 - **LRU Eviction:** If the number of active sessions exceeds the cache capacity (`dynamic_routing.session_max_entries`, default `10000`), the least-recently used session is evicted.
 - **Fail-Safe Reclassification:** If a session expires or is evicted, the next request is reclassified. If classification fails, a 503 is returned and no session binding is saved.
-- **Explicit Target Bypass:** Requests with an explicit `provider/model` (e.g. `openai/gpt-5.6-sol`) completely bypass both the classifier and the session store.
+- **Explicit Target Bypass:** Requests with an explicit `provider/model` (e.g. `openai/gpt-6.2-sol`) completely bypass both the classifier and the session store.
 
 ### Important Caveats
 - **Encrypted Reasoning Tokens:** Providers such as OpenAI return encrypted reasoning items that can only be decrypted by the same provider. If a session is reclassified mid-conversation (e.g. following a server restart), a different provider will reject foreign encrypted items.

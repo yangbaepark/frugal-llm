@@ -20,10 +20,10 @@ In `config.yaml`, `dynamic_routing.trigger_mode` controls when classification is
 | :--- | :--- |
 | `always` *(default)* | Classifies any request whose model is an auto alias or does not match a direct `provider/model` target. |
 | `alias_only` | Only classifies requests whose model exactly matches an entry in `dynamic_routing.auto_aliases` (e.g. `auto`, `frugal-router`). |
-| `alias_or_unprefixed` | Classifies configured auto aliases or any model name without a `/` prefix (e.g. `gpt-4o`). |
+| `alias_or_unprefixed` | Classifies configured auto aliases or any model name without a `/` prefix (e.g. `gpt-6-luna`). |
 
 > [!NOTE]
-> Requests specifying an explicit `provider/model` (e.g. `openai/gpt-6-astra` or `anthropic/claude-3-5-sonnet`) completely bypass dynamic classification and route directly to the designated provider adapter.
+> Requests specifying an explicit `provider/model` (e.g. `openai/gpt-6.2-astra` or `anthropic/claude-sonnet-5-5`) completely bypass dynamic classification and route directly to the designated provider adapter.
 
 ---
 
@@ -280,11 +280,11 @@ dynamic_routing:
       max_prompt_chars: 2000
       prompt_template_path: "templates/classifier_prompt.tmpl"
 
-    # Example 3: Low-cost cloud Flash judge
+    # Example 3: Low-cost cloud Flash-Lite judge
     - name: "gemini-classifier"
       type: "llm"
       provider: "gemini"
-      model: "gemini-3.8-flash"
+      model: "gemini-3.5-flash-lite"
       temperature: 0.0
       max_tokens: 300
       timeout_ms: 5000
