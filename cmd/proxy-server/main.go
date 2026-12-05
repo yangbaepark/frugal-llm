@@ -18,15 +18,23 @@ import (
 )
 
 var (
-	Version   = "0.0.1"
+	Version   = "dev"
 	Commit    = "dev"
 	BuildTime = "unknown"
 )
 
 func main() {
 	var configPath string
+	var showVersion bool
 	flag.StringVar(&configPath, "config", "", "path to config file (defaults to config.yaml or FRUGAL_LLM_CONFIG)")
+	flag.StringVar(&configPath, "c", "", "shorthand for -config")
+	flag.BoolVar(&showVersion, "version", false, "print version information and exit")
 	flag.Parse()
+
+	if showVersion {
+		fmt.Printf("frugal-llm %s (commit: %s, built: %s)\n", Version, Commit, BuildTime)
+		return
+	}
 
 	// 1. Load & Validate Configuration
 	cfg, err := config.LoadConfig(configPath)
