@@ -280,11 +280,11 @@ dynamic_routing:
       max_prompt_chars: 2000
       prompt_template_path: "templates/classifier_prompt.tmpl"
 
-    # Example 3: Low-cost cloud Flash-Lite judge
+    # Example 3: Cost-efficient cloud LLM judge
     - name: "gemini-classifier"
       type: "llm"
       provider: "gemini"
-      model: "gemini-3.5-flash-lite"
+      model: "gemini-4-hydrogen"
       temperature: 0.0
       max_tokens: 300
       timeout_ms: 5000

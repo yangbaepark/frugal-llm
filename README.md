@@ -26,7 +26,7 @@ Frugal LLM inspects incoming prompts via a lightweight classifier and routes the
 Frugal LLM routes across any combination of cloud providers and local engines:
 
 - **OpenAI** (GPT-6.2 Astra/Sol, GPT-6.1 Terra, GPT-6 Luna)
-- **Google Gemini** (Gemini 4 Carbon/Argon/Hydrogen, Gemini 3.8 Flash, Gemini 3.5 Flash-Lite)
+- **Google Gemini** (Gemini 4 Carbon, Neon, Hydrogen)
 - **Anthropic Claude** (Claude Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5)
 - **AWS Bedrock** (Converse API with SigV4 signing & dynamic credentials)
 - **Azure AI Foundry** (OpenAI-compatible deployments)

@@ -172,19 +172,13 @@ providers:
     models:
       - name: "gemini-4-carbon"
         cost_factor: "$$$"
-        description: "Most capable Gemini 4 frontier reasoning model, best for formal mathematics, scientific problem solving, and deep architectural analysis."
-      - name: "gemini-4-argon"
+        description: "Strongest Gemini 4 frontier reasoning model (1M context), best for formal mathematics, scientific problem solving, long-horizon projects, and deep architectural analysis."
+      - name: "gemini-4-neon"
         cost_factor: "$$$"
-        description: "Fast frontier Gemini 4 model, best for low-latency complex reasoning, multimodal analysis, and high-precision coding."
+        description: "High-efficiency frontier Gemini 4 model (1M context), best for complex software engineering, science workflows, and faster end-to-end multi-step reasoning."
       - name: "gemini-4-hydrogen"
         cost_factor: "$$"
-        description: "Balanced everyday Gemini 4 workhorse, best for software engineering, structured document analysis, and general reasoning."
-      - name: "gemini-3.8-flash"
-        cost_factor: "$$"
-        description: "High-speed agentic workhorse, best for agentic tool-calling pipelines, rapid codebase refactoring, and controllable-depth reasoning."
-      - name: "gemini-3.5-flash-lite"
-        cost_factor: "$"
-        description: "Ultra-low-cost flash-lite model, best for high-volume extraction, classification, and rapid routine queries."
+        description: "High-speed, cost-efficient Gemini 4 workhorse (1M context), best for everyday coding, multimodal tasks, structured document analysis, and rapid routing."
 
   # 9. Azure AI Foundry (OpenAI Protocol / Model Inference)
   # Activated when FRUGAL_LLM_AZURE_BASE_URL and FRUGAL_LLM_AZURE_API_KEY are exported
@@ -290,12 +284,12 @@ dynamic_routing:
       max_prompt_chars: 2000
       prompt_template_path: "templates/classifier_prompt.tmpl"
 
-    # 4. Google Gemini Flash-Lite (High-speed, low-cost cloud LLM)
+    # 4. Google Gemini 4 Hydrogen (High-speed, cost-efficient cloud LLM)
     # Automatically activated when FRUGAL_LLM_GEMINI_API_KEY is exported
     - name: "gemini-classifier"
       type: "llm"
       provider: "gemini"
-      model: "gemini-3.5-flash-lite"
+      model: "gemini-4-hydrogen"
       temperature: 0.0
       max_tokens: 300
       timeout_ms: 5000
