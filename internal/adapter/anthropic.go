@@ -122,6 +122,21 @@ func (a *AnthropicAdapter) BuildRequest(req *model.ChatCompletionRequest) ([]byt
 	return body, targetURL, headers, nil
 }
 
+// anthropicFinishReason translates an Anthropic stop_reason into the
+// OpenAI finish_reason vocabulary clients of this proxy expect.
+func anthropicFinishReason(stopReason string) string {
+	switch stopReason {
+	case "max_tokens":
+		return "length"
+	case "tool_use":
+		return "tool_calls"
+	case "refusal":
+		return "content_filter"
+	default: // end_turn, stop_sequence, pause_turn, unknown, empty
+		return "stop"
+	}
+}
+
 func (a *AnthropicAdapter) TransformResponse(resp *http.Response) (*model.ChatCompletionResponse, error) {
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
@@ -157,7 +172,7 @@ func (a *AnthropicAdapter) TransformResponse(resp *http.Response) (*model.ChatCo
 					Role:    "assistant",
 					Content: contentText,
 				},
-				FinishReason: antResp.StopReason,
+				FinishReason: anthropicFinishReason(antResp.StopReason),
 			},
 		},
 		Usage: model.Usage{
@@ -173,8 +188,9 @@ func (a *AnthropicAdapter) TransformResponse(resp *http.Response) (*model.ChatCo
 type anthropicStreamEvent struct {
 	Type  string `json:"type"`
 	Delta struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+		Type       string `json:"type"`
+		Text       string `json:"text"`
+		StopReason string `json:"stop_reason"`
 	} `json:"delta"`
 }
 
@@ -192,6 +208,7 @@ func (a *AnthropicAdapter) HandleStream(ctx context.Context, resp *http.Response
 
 	streamID := fmt.Sprintf("chatcmpl-%d", time.Now().UnixNano())
 	created := time.Now().Unix()
+	stopReason := ""
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 	for scanner.Scan() {
@@ -205,6 +222,12 @@ func (a *AnthropicAdapter) HandleStream(ctx context.Context, resp *http.Response
 				var event anthropicStreamEvent
 				if err := json.Unmarshal([]byte(data), &event); err == nil {
 					switch event.Type {
+					case "message_delta":
+						// Anthropic reports the final stop_reason here,
+						// before message_stop.
+						if event.Delta.StopReason != "" {
+							stopReason = event.Delta.StopReason
+						}
 					case "content_block_delta":
 						chunk := model.ChatCompletionChunk{
 							ID:      streamID,
@@ -223,7 +246,7 @@ func (a *AnthropicAdapter) HandleStream(ctx context.Context, resp *http.Response
 						fmt.Fprintf(w, "data: %s\n\n", string(chunkBytes))
 						flusher.Flush()
 					case "message_stop":
-						stopReason := "stop"
+						stopReason := anthropicFinishReason(stopReason)
 						chunk := model.ChatCompletionChunk{
 							ID:      streamID,
 							Object:  "chat.completion.chunk",
